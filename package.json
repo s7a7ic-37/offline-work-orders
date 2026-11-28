@@ -1,0 +1,15 @@
+{
+  "name": "offline-work-orders",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local --ip 127.0.0.1 --port 4220",
+    "test": "node --test tests/protocol.test.js",
+    "test:browser": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0",
+    "wrangler": "4.160.0"
+  }
+}

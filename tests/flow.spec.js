@@ -1,0 +1,107 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "@playwright/test";
+
+const title = "Replace loading-bay door seal";
+const note = "Fitted the new seal and checked the latch.";
+const sampleEdit = { id: "WO-104", status: "Complete", note, base: 0 };
+
+async function open(page) {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await expect(page.getByText("Ready offline on this browser.")).toBeVisible();
+}
+
+async function fillEdit(page) {
+  await page.getByLabel("Status", { exact: true }).selectOption("Complete");
+  await page.getByLabel("Visit note").fill(note);
+}
+
+async function editApi(request, baseURL, workspace, data) {
+  return request.post("/api/edits", { headers: { Origin: baseURL, "X-Work-Orders-Workspace": workspace }, data });
+}
+
+test("opens online, queues offline, survives reload and syncs exactly one revision", async ({ page, context }) => {
+  await open(page);
+  const width = page.viewportSize().width;
+  expect(await page.evaluate(() => [innerWidth, document.documentElement.scrollWidth])).toEqual([width, width]);
+  await context.setOffline(true);
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await fillEdit(page);
+  await page.getByRole("button", { name: "Save change" }).click();
+  await expect(page.getByText(/^Pending sync/)).toBeVisible();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByLabel("Visit note")).toHaveValue(note);
+  await expect(page.getByText(/^Pending sync/)).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText("Synced · revision 1", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Visit note")).toHaveValue(note);
+  await expect(page.getByText("Synced · revision 1", { exact: true })).toBeVisible();
+  const orders = await (await page.request.get("/api/orders")).json();
+  expect(orders.orders[0]).toMatchObject({ id: sampleEdit.id, status: sampleEdit.status, note, revision: 1 });
+});
+
+test("a lost response leaves a failed edit and retry uses the original receipt", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const send = window.fetch.bind(window);
+    window.fetch = async (path, options) => {
+      const response = await send(path, options);
+      if (path === "/api/edits" && response.ok) throw new TypeError("Simulated lost acknowledgement");
+      return response;
+    };
+  });
+  await fillEdit(page);
+  await page.getByRole("button", { name: "Save change" }).click();
+  await expect(page.getByText(/^Failed. The server did not confirm/)).toBeVisible();
+  expect((await (await page.request.get("/api/orders")).json()).orders[0]).toMatchObject({ revision: 1, note });
+  await page.reload();
+  await expect(page.getByLabel("Visit note")).toHaveValue(note);
+  await expect(page.getByText(/^Failed. The server did not confirm/)).toBeVisible();
+  const retried = page.waitForResponse(response => response.url().endsWith("/api/edits") && response.status() === 200);
+  await page.getByRole("button", { name: "Retry sync" }).click();
+  expect(await (await retried).json()).toMatchObject({ replayed: true, order: { revision: 1, note } });
+  await expect(page.getByText("Synced · revision 1", { exact: true })).toBeVisible();
+});
+
+test("separate requests racing with one key make one durable write", async ({ request, playwright, baseURL }) => {
+  const session = await request.post("/api/session", { headers: { Origin: baseURL } });
+  expect(session.status()).toBe(200);
+  const cookie = session.headersArray().find(header => header.name.toLowerCase() === "set-cookie")?.value ?? "";
+  expect(cookie.includes("HttpOnly") && cookie.includes("SameSite=Strict")).toBe(true);
+  expect(!baseURL.startsWith("https:") || cookie.includes("Secure")).toBe(true);
+  const { workspace } = await session.json();
+  const edit = { ...sampleEdit, key: randomUUID() };
+  const duplicate = await Promise.all([editApi(request, baseURL, workspace, edit), editApi(request, baseURL, workspace, edit)]);
+  expect(duplicate.map(response => response.status())).toEqual([200, 200]);
+  const receipts = await Promise.all(duplicate.map(response => response.json()));
+  expect(receipts.map(receipt => receipt.replayed).sort()).toEqual([false, true]);
+  expect(receipts.every(receipt => receipt.order.revision === 1)).toBe(true);
+  const wrong = await editApi(request, baseURL, workspace, { ...edit, note: "Changed the same key" });
+  expect(wrong.status()).toBe(409);
+  expect((await wrong.json()).error).toBe("key_reused");
+  const other = await playwright.request.newContext({ baseURL });
+  try {
+    const second = await other.post("/api/session", { headers: { Origin: baseURL } });
+    expect((await second.json()).orders[0].revision).toBe(0);
+    const moved = await editApi(other, baseURL, workspace, edit);
+    expect(moved.status()).toBe(409);
+    expect((await moved.json()).error).toBe("session");
+  } finally { await other.dispose(); }
+  const current = await (await request.get("/api/orders")).json();
+  expect(current.orders[0]).toMatchObject({ note, revision: 1 });
+});
+
+test("a version conflict preserves the local note until it is explicitly discarded", async ({ page, baseURL }) => {
+  await open(page);
+  await fillEdit(page);
+  const { workspace } = await (await page.request.get("/api/orders")).json();
+  const otherEdit = await editApi(page.request, baseURL, workspace, { ...sampleEdit, key: randomUUID(), note: "Latch left clear." });
+  expect(otherEdit.status()).toBe(200);
+  await page.getByRole("button", { name: "Save change" }).click();
+  await expect(page.getByText(/^Failed. Another edit was saved first/)).toContainText("Latch left clear.");
+  await expect(page.getByLabel("Visit note")).toHaveValue(note);
+  await page.getByRole("button", { name: "Discard conflicting edit" }).click();
+  await expect(page.getByText("Synced · revision 1", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Visit note")).toHaveValue("Latch left clear.");
+});

@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "artemis-offline-work-orders",
+  "main": "server/worker.js",
+  "compatibility_date": "2026-11-17",
+  "account_id": "671415c7ecfa0bd6ad7e3ae53b1fab88",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "work-orders.artemislab.co.uk", "custom_domain": true }],
+  "assets": { "directory": "./web", "binding": "ASSETS", "run_worker_first": ["/api", "/api/*"] },
+  "durable_objects": { "bindings": [{ "name": "WORKSPACES", "class_name": "Workspace" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Workspace"] }]
+}

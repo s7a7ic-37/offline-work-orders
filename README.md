@@ -1,0 +1,24 @@
+# Offline Work Orders
+
+A field-work demo for three fictional jobs. A service worker saves the page shell. IndexedDB keeps the orders and pending edits on the device. Each browser workspace has a separate SQLite-backed Durable Object.
+
+## Try it
+
+1. Open the demo online and wait for **Ready offline on this browser**.
+2. Go offline, change a job’s status or visit note, and choose **Save change**. Reload while offline. The edit is still pending.
+3. Reconnect. The edit syncs and the revision advances once. If the server never confirms a write, **Retry sync** sends the same key. If another revision wins first, the editor keeps your note and shows the server’s version.
+
+The app caches only the page shell. The API checks the workspace, the edit key and the base revision. SQLite stores the receipt and update in one transaction. A retry with the same key and data returns the receipt, even after a lost response. A changed payload using the same key is rejected.
+
+## Run locally
+
+Use Node 24 or later.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open `http://127.0.0.1:4220`. Use `npm test` for validation checks. Run `npx playwright install --only-shell chromium webkit` and `npm run test:browser` for browser and API checks against local Workers storage.
+
+The workspace is tied to this browser and uses fictional notes. Keep the browser’s storage and workspace cookie until your edits sync. Each order can hold one pending edit and up to 200 confirmed revisions.
