@@ -3,7 +3,7 @@ import { update } from "./store.js";
 const byId = id => document.getElementById(id);
 const nodes = Object.fromEntries([
   "connection", "availability", "workspace", "orders", "order-meta", "order-title", "sync-status",
-  "editor", "status", "note", "save", "retry", "discard", "open",
+  "editor", "status", "note", "save", "retry", "reapply", "discard", "open",
 ].map(id => [id, byId(id)]));
 const changes = typeof BroadcastChannel === "function" ? new BroadcastChannel("work-orders-update") : null;
 const drafts = new Map();
@@ -62,10 +62,11 @@ function render() {
   nodes["sync-status"].dataset.state = edit ? (edit.failure ? "failed" : "pending") : "synced";
   const serverNote = order.note || "No visit note.";
   nodes["sync-status"].textContent = edit?.failure
-    ? `Failed. ${messages[edit.failure]}${edit.failure === "conflict" ? ` Server: ${order.status}. ${serverNote}` : ""}`
+    ? `Failed. ${messages[edit.failure]}${edit.failure === "conflict" ? ` Server revision ${order.revision}: ${order.status}. ${serverNote}` : ""}`
     : edit ? "Pending sync. This change is saved on this browser." : `Synced · revision ${order.revision}`;
   nodes.retry.hidden = edit?.failure !== "retry";
   nodes.retry.disabled = !navigator.onLine || syncing;
+  nodes.reapply.hidden = edit?.failure !== "conflict";
   nodes.discard.hidden = edit?.failure !== "conflict";
 }
 
@@ -207,6 +208,28 @@ nodes.retry.addEventListener("click", async () => {
       if (edit) delete edit.failure;
       return state;
     });
+    await sync();
+  } catch {
+    storageError();
+  }
+});
+
+nodes.reapply.addEventListener("click", async () => {
+  const edit = model?.edits.find(item => item.id === selected && item.failure === "conflict");
+  if (!edit) return;
+  const reviewed = model.orders.find(order => order.id === edit.id);
+  try {
+    await changeState(state => {
+      const pending = state.edits.find(item => item.key === edit.key && item.failure === "conflict");
+      const current = state.orders.find(order => order.id === edit.id);
+      if (pending && current.revision === reviewed.revision) {
+        pending.key = crypto.randomUUID();
+        pending.base = reviewed.revision;
+        delete pending.failure;
+      }
+      return state;
+    });
+    if (selected === edit.id && nodes.reapply.hidden) nodes["sync-status"].focus();
     await sync();
   } catch {
     storageError();

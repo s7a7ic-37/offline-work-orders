@@ -105,3 +105,34 @@ test("a version conflict preserves the local note until it is explicitly discard
   await expect(page.getByText("Synced · revision 1", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Visit note")).toHaveValue("Latch left clear.");
 });
+
+test("keeping a conflicting change uses the reviewed revision and a new receipt", async ({ page, context, baseURL }) => {
+  await open(page);
+  await fillEdit(page);
+  const { workspace } = await (await page.request.get("/api/orders")).json();
+  const first = { ...sampleEdit, key: randomUUID(), note: "First server note." };
+  expect((await editApi(page.request, baseURL, workspace, first)).status()).toBe(200);
+  await page.getByRole("button", { name: "Save change" }).click();
+  const status = page.getByText(/^Failed. Another edit was saved first/);
+  await expect(status).toContainText("First server note.");
+  const second = { ...first, base: 1, key: randomUUID(), note: "Second server note." };
+  expect((await editApi(page.request, baseURL, workspace, second)).status()).toBe(200);
+
+  const keep = page.getByRole("button", { name: "Apply my change to this version" });
+  await keep.click();
+  await expect(status).toContainText("Second server note.");
+  await expect(page.getByLabel("Visit note")).toHaveValue(note);
+  expect((await (await page.request.get("/api/orders")).json()).orders[0])
+    .toMatchObject({ note: "Second server note.", revision: 2 });
+
+  await context.setOffline(true);
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await keep.click();
+  await expect(page.getByText(/^Pending sync/)).toBeVisible();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByLabel("Visit note")).toHaveValue(note);
+  await expect(page.getByText(/^Pending sync/)).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText("Synced · revision 3", { exact: true })).toBeVisible();
+  expect((await (await page.request.get("/api/orders")).json()).orders[0]).toMatchObject({ note, revision: 3 });
+});

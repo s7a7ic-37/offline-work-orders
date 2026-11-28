@@ -27,7 +27,7 @@
       <section class="panel" aria-labelledby="order-title">
         <p id="order-meta" class="order-meta"></p>
         <h2 id="order-title"></h2>
-        <p id="sync-status" role="status" class="sync-status"></p>
+        <p id="sync-status" role="status" class="sync-status" tabindex="-1"></p>
         <form id="editor">
           <label for="status">Status</label>
           <select id="status"><option>Assigned</option><option>In progress</option><option>Complete</option></select>
@@ -37,6 +37,7 @@
           <div class="actions">
             <button id="save" type="submit">Save change</button>
             <button id="retry" type="button" hidden>Retry sync</button>
+            <button id="reapply" type="button" hidden>Apply my change to this version</button>
             <button id="discard" type="button" hidden>Discard conflicting edit</button>
           </div>
         </form>

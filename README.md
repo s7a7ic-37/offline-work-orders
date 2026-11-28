@@ -6,7 +6,7 @@ A field-work demo for three fictional jobs. A service worker saves the page shel
 
 1. Open the demo online and wait for **Ready offline on this browser**.
 2. Go offline, change a job’s status or visit note, and choose **Save change**. Reload while offline. The edit is still pending.
-3. Reconnect. The edit syncs and the revision advances once. If the server never confirms a write, **Retry sync** sends the same key. If another revision wins first, the editor keeps your note and shows the server’s version.
+3. Reconnect. The edit syncs and the revision advances once. If the server never confirms a write, **Retry sync** sends the same key. If another revision wins first, compare both versions before discarding your edit or applying it to the version shown. A further change brings back the conflict.
 
 The app caches only the page shell. The API checks the workspace, the edit key and the base revision. SQLite stores the receipt and update in one transaction. A retry with the same key and data returns the receipt, even after a lost response. A changed payload using the same key is rejected.
 
