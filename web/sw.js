@@ -1,8 +1,9 @@
-const cacheName = "offline-work-orders-v4";
+const cacheName = "offline-work-orders-v5";
 const shell = ["/", "/app.js", "/store.js", "/style.css", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)).then(() => self.skipWaiting()));
+  const requests = shell.map(path => new Request(path, { cache: "reload" }));
+  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(requests)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", event => {
