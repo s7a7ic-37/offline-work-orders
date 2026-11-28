@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 const title = "Replace loading-bay door seal";
@@ -138,4 +139,26 @@ test("keeping a conflicting change uses the reviewed revision and a new receipt"
   await context.setOffline(false);
   await expect(page.getByText("Synced · revision 3", { exact: true })).toBeVisible();
   expect((await (await page.request.get("/api/orders")).json()).orders[0]).toMatchObject({ note, revision: 3 });
+});
+
+test("a lost workspace cookie leaves the pending edit recoverable without session data", async ({ page, context }) => {
+  await open(page);
+  await context.setOffline(true);
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await fillEdit(page);
+  await page.getByRole("button", { name: "Save change" }).click();
+  await expect(page.getByText(/^Pending sync/)).toBeVisible();
+  await context.clearCookies();
+  await context.setOffline(false);
+  await expect(page.getByText(/^Failed. This browser’s workspace could not be verified/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Visit note")).toHaveValue(note);
+  const started = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download unsynced edits", exact: true }).click();
+  const download = await started;
+  expect(download.suggestedFilename()).toBe("work-order-recovery.json");
+  expect(JSON.parse(await readFile(await download.path(), "utf8"))).toEqual({
+    edits: [{ id: sampleEdit.id, status: sampleEdit.status, note }],
+  });
+  expect((await page.request.get("/api/orders")).status()).toBe(401);
 });

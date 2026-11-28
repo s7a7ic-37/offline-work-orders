@@ -3,7 +3,7 @@ import { update } from "./store.js";
 const byId = id => document.getElementById(id);
 const nodes = Object.fromEntries([
   "connection", "availability", "workspace", "orders", "order-meta", "order-title", "sync-status",
-  "editor", "status", "note", "save", "retry", "reapply", "discard", "open",
+  "editor", "status", "note", "save", "retry", "reapply", "discard", "recovery", "open",
 ].map(id => [id, byId(id)]));
 const changes = typeof BroadcastChannel === "function" ? new BroadcastChannel("work-orders-update") : null;
 const drafts = new Map();
@@ -72,6 +72,7 @@ function render() {
   nodes.retry.disabled = !navigator.onLine || syncing;
   nodes.reapply.hidden = edit?.failure !== "conflict";
   nodes.discard.hidden = edit?.failure !== "conflict";
+  nodes.recovery.hidden = !model.edits.some(item => item.failure === "session");
 }
 
 function storageError() {
@@ -251,6 +252,17 @@ nodes.discard.addEventListener("click", async () => {
   } catch {
     storageError();
   }
+});
+
+nodes.recovery.addEventListener("click", () => {
+  const edits = model.edits.map(({ id, status, note }) => ({ id, status, note }));
+  const file = new Blob([JSON.stringify({ edits }, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "work-order-recovery.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
 if (changes) changes.onmessage = async () => {
