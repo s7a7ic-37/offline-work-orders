@@ -96,6 +96,47 @@ test("separate requests racing with one key make one durable write", async ({ re
   expect(current.orders[0]).toMatchObject({ note, revision: 1 });
 });
 
+test("two tabs reconnect with one pending edit and both see the same saved revision", async ({ page, context }) => {
+  await open(page);
+  const other = await context.newPage();
+  await open(other);
+  let attempts = 0;
+  let release;
+  const ready = new Promise(resolve => { release = resolve; });
+  const receipts = [];
+  for (const tab of [page, other]) {
+    await tab.exposeFunction("waitForBothTabs", () => {
+      attempts++;
+      if (attempts === 2) release();
+      return ready;
+    });
+    await tab.exposeFunction("recordReceipt", receipt => receipts.push(receipt));
+    await tab.evaluate(() => {
+      const send = window.fetch.bind(window);
+      window.fetch = async (path, options) => {
+        if (path !== "/api/edits") return send(path, options);
+        await window.waitForBothTabs();
+        const response = await send(path, options);
+        const receipt = await response.clone().json();
+        await window.recordReceipt({ status: response.status, replayed: receipt.replayed, revision: receipt.order?.revision });
+        return response;
+      };
+    });
+  }
+  await context.setOffline(true);
+  for (const tab of [page, other]) await expect(tab.getByText("Offline", { exact: true })).toBeVisible();
+  await fillEdit(page);
+  await page.getByRole("button", { name: "Save change" }).click();
+  for (const tab of [page, other]) await expect(tab.getByText(/^Pending sync/)).toBeVisible();
+  await context.setOffline(false);
+  for (const tab of [page, other]) await expect(tab.getByText("Synced · revision 1", { exact: true })).toBeVisible();
+  await expect.poll(() => receipts.length).toBe(2);
+  expect(receipts.sort((left, right) => Number(left.replayed) - Number(right.replayed))).toEqual([
+    { status: 200, replayed: false, revision: 1 }, { status: 200, replayed: true, revision: 1 },
+  ]);
+  expect((await (await page.request.get("/api/orders")).json()).orders[0]).toMatchObject({ note, revision: 1 });
+});
+
 test("a version conflict preserves the local note until it is explicitly discarded", async ({ page, baseURL }) => {
   await open(page);
   await fillEdit(page);
