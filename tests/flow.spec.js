@@ -26,10 +26,12 @@ test("opens online, queues offline, survives reload and syncs exactly one revisi
   expect(await page.evaluate(() => [innerWidth, document.documentElement.scrollWidth])).toEqual([width, width]);
   await context.setOffline(true);
   await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^Record extract fan reading/ }).click();
   await fillEdit(page);
   await page.getByRole("button", { name: "Save change" }).click();
   await expect(page.getByText(/^Pending sync/)).toBeVisible();
   await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { name: "Record extract fan reading" })).toBeVisible();
   await expect(page.getByLabel("Visit note")).toHaveValue(note);
   await expect(page.getByText(/^Pending sync/)).toBeVisible();
   await context.setOffline(false);
@@ -38,7 +40,8 @@ test("opens online, queues offline, survives reload and syncs exactly one revisi
   await expect(page.getByLabel("Visit note")).toHaveValue(note);
   await expect(page.getByText("Synced · revision 1", { exact: true })).toBeVisible();
   const orders = await (await page.request.get("/api/orders")).json();
-  expect(orders.orders[0]).toMatchObject({ id: sampleEdit.id, status: sampleEdit.status, note, revision: 1 });
+  expect(orders.orders.find(order => order.id === "WO-107")).toMatchObject({ status: sampleEdit.status, note, revision: 1 });
+  expect(orders.orders.find(order => order.id === sampleEdit.id).revision).toBe(0);
 });
 
 test("a lost response leaves a failed edit and retry uses the original receipt", async ({ page }) => {

@@ -15,7 +15,7 @@ const messages = {
   retry: "The server did not confirm the change. Retry with the same edit when connected.",
 };
 let model;
-let selected;
+let selected = location.hash.slice(1);
 let cached = false;
 let starting = false;
 let syncing = false;
@@ -40,7 +40,11 @@ function render() {
       button.type = "button";
       title.textContent = order.title;
       button.append(title, detail);
-      button.addEventListener("click", () => { selected = order.id; render(); });
+      button.addEventListener("click", () => {
+        selected = order.id;
+        history.replaceState(history.state, "", "#" + order.id);
+        render();
+      });
       nodes.orders.append(button);
       entry = { button, detail };
       orderButtons.set(order.id, entry);
