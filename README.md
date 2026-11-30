@@ -1,5 +1,7 @@
 # Offline Work Orders
 
+[Live demo](https://work-orders.artemislab.co.uk/)
+
 A field-work demo for three fictional jobs. A service worker saves the page shell. IndexedDB keeps the orders and pending edits on the device. Each browser workspace has a separate SQLite-backed Durable Object.
 
 ## Try it
