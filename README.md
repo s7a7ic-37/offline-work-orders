@@ -26,3 +26,5 @@ Open `http://127.0.0.1:4220`. Use `npm test` for validation checks. Run `npx pla
 The workspace is tied to this browser and uses fictional notes. Keep the browser’s storage and workspace cookie until your edits sync. Each order can hold one pending edit and up to 200 confirmed revisions.
 
 If the workspace cookie is lost, download the unsynced statuses and notes as JSON. The file contains work order IDs and edits only.
+
+**Clear saved workspace** removes the synced jobs from the server and ends the demo for this browser. Sync any queued edits before confirming. If the server response is lost, retry the clear to check the same workspace. Open a new private browser session to start again.

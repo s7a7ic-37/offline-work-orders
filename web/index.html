@@ -18,7 +18,7 @@
   <main class="wrap">
     <h1>Offline Work Orders</h1>
     <p class="intro">Edit a sample work order without signal. Changes stay on this browser until they sync.</p>
-    <p id="availability" class="availability" role="status">Opening the work orders…</p>
+    <p id="availability" class="availability" role="status" tabindex="-1">Opening the work orders…</p>
     <div id="workspace" class="board" hidden>
       <section class="worklist" aria-labelledby="worklist-title">
         <h2 id="worklist-title">Work orders</h2>
@@ -39,12 +39,15 @@
             <button id="retry" type="button" hidden>Retry sync</button>
             <button id="reapply" type="button" hidden>Apply my change to this version</button>
             <button id="discard" type="button" hidden>Discard conflicting edit</button>
-            <button id="recovery" type="button" hidden>Download unsynced edits</button>
           </div>
         </form>
       </section>
     </div>
     <button id="open" type="button" hidden>Try again</button>
+    <div class="actions">
+      <button id="clear-workspace" class="secondary" type="button" hidden>Clear saved workspace</button>
+      <button id="recovery" type="button" hidden>Download unsynced edits</button>
+    </div>
   </main>
   <footer class="wrap"><a href="https://github.com/s7a7ic-37/offline-work-orders">Project source ↗</a></footer>
 </body>

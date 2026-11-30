@@ -32,6 +32,7 @@ textarea { resize: vertical; }
 .hint { margin-top: 4px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 15px; }
 button { border: 1px solid #294531; border-radius: 5px; color: #fffef7; background: #294531; font: inherit; min-height: 44px; padding: 8px 14px; cursor: pointer; }
+button.secondary { color: #253125; background: #fbfaef; }
 button:disabled { opacity: .68; cursor: default; }
 button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #a15420; outline-offset: 3px; }
 .masthead a:focus-visible { outline-color: #efe5a7; }

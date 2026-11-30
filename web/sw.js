@@ -1,4 +1,4 @@
-const cacheName = "offline-work-orders-v5";
+const cacheName = "offline-work-orders-v6";
 const shell = ["/", "/app.js", "/store.js", "/style.css", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", event => {

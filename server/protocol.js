@@ -21,3 +21,9 @@ export function editFrom(value) {
 export function sameEdit(receipt, edit) {
   return receipt.id === edit.id && receipt.base === edit.base && receipt.status === edit.status && receipt.note === edit.note;
 }
+
+export function revisionsFrom(value) {
+  if (!Array.isArray(value) || value.length !== examples.length ||
+      !value.every(revision => Number.isInteger(revision) && revision >= 0 && revision <= maximumRevision)) return null;
+  return value;
+}

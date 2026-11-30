@@ -5,6 +5,7 @@ const nodes = Object.fromEntries([
   "connection", "availability", "workspace", "orders", "order-meta", "order-title", "sync-status",
   "editor", "status", "note", "save", "retry", "reapply", "discard", "recovery", "open",
 ].map(id => [id, byId(id)]));
+const clearButton = byId("clear-workspace");
 const changes = typeof BroadcastChannel === "function" ? new BroadcastChannel("work-orders-update") : null;
 const drafts = new Map();
 const orderButtons = new Map();
@@ -14,22 +15,35 @@ const messages = {
   rejected: "The server could not accept this edit. Your edit is still saved here.",
   retry: "The server did not confirm the change. Retry with the same edit when connected.",
 };
+const clearedMessage = "Server copy cleared. To start another demo, open a new private browser session.";
+const unconfirmedClear = "The server did not confirm the clear. Retry to check the same workspace.";
+const active = state => state && !state.cleared && !state.clearRevisions;
 let model;
 let selected = location.hash.slice(1);
 let cached = false;
 let starting = false;
 let syncing = false;
 let saving = false;
+let clearing = false;
 let problem = "";
 
 function render() {
   nodes.connection.textContent = navigator.onLine ? "Online" : "Offline";
-  nodes.workspace.hidden = !model;
+  nodes.workspace.hidden = !model || model.cleared;
   nodes.open.hidden = !!model || starting || !navigator.onLine;
-  nodes.availability.textContent = problem || (!model
+  if (clearButton) {
+    clearButton.hidden = !model || model.cleared;
+    clearButton.disabled = clearing || !navigator.onLine;
+    clearButton.textContent = model?.clearRevisions ? "Retry workspace clear" : "Clear saved workspace";
+  }
+  nodes.recovery.hidden = !model || (active(model)
+    ? !model.edits.some(item => item.failure === "session")
+    : !model.edits.length && !drafts.size);
+  nodes.availability.textContent = model?.cleared ? clearedMessage : problem || (!model
     ? (navigator.onLine ? "Opening the work orders…" : "Open this demo online once to make the sample available offline.")
-    : (cached ? "Ready offline on this browser." : "Preparing the offline copy…"));
-  if (!model) return;
+    : model.clearRevisions ? (clearing ? "Clearing this workspace…" : unconfirmedClear)
+      : (cached ? "Ready offline on this browser." : "Preparing the offline copy…"));
+  if (!model || model.cleared) return;
   if (!selected || !model.orders.some(order => order.id === selected)) selected = model.orders[0].id;
   for (const order of model.orders) {
     let entry = orderButtons.get(order.id);
@@ -58,9 +72,9 @@ function render() {
   const shown = edit ?? drafts.get(selected) ?? order;
   if (nodes.status.value !== shown.status) nodes.status.value = shown.status;
   if (nodes.note.value !== shown.note) nodes.note.value = shown.note;
-  nodes.status.disabled = !!edit;
-  nodes.note.readOnly = !!edit;
-  nodes.save.setAttribute("aria-disabled", String(!!edit || saving));
+  nodes.status.disabled = !!edit || !active(model);
+  nodes.note.readOnly = !!edit || !active(model);
+  nodes.save.setAttribute("aria-disabled", String(!!edit || saving || !active(model)));
   nodes["order-meta"].textContent = `${order.id} · ${order.site} · ${order.due}`;
   nodes["order-title"].textContent = order.title;
   nodes["sync-status"].dataset.state = edit ? (edit.failure ? "failed" : "pending") : "synced";
@@ -69,10 +83,10 @@ function render() {
     ? `Failed. ${messages[edit.failure]}${edit.failure === "conflict" ? ` Server revision ${order.revision}: ${order.status}. ${serverNote}` : ""}`
     : edit ? "Pending sync. This change is saved on this browser." : `Synced · revision ${order.revision}`;
   nodes.retry.hidden = edit?.failure !== "retry";
-  nodes.retry.disabled = !navigator.onLine || syncing;
+  nodes.retry.disabled = !navigator.onLine || syncing || !active(model);
   nodes.reapply.hidden = edit?.failure !== "conflict";
   nodes.discard.hidden = edit?.failure !== "conflict";
-  nodes.recovery.hidden = !model.edits.some(item => item.failure === "session");
+  nodes.reapply.disabled = nodes.discard.disabled = !active(model);
 }
 
 function storageError() {
@@ -81,9 +95,29 @@ function storageError() {
 }
 
 async function changeState(change) {
-  model = await update(change);
+  const next = await update(change);
+  model = next;
   changes?.postMessage(null);
   render();
+  return next;
+}
+
+function changeActiveWorkspace(workspace, change) {
+  return changeState(state => active(state) && state.workspace === workspace ? change(state) : state);
+}
+
+function finishClear(workspace) {
+  return changeState(state => {
+    if (state?.workspace !== workspace) return state;
+    state.cleared = true;
+    delete state.clearRevisions;
+    for (const order of state.orders) {
+      order.note = "";
+      order.status = "Assigned";
+      order.revision = 0;
+    }
+    return state;
+  });
 }
 
 async function api(path, options) {
@@ -102,13 +136,14 @@ function mergeOrder(state, incoming) {
 }
 
 async function sync() {
-  if (syncing || !model || !navigator.onLine) return;
+  if (syncing || !active(model) || !navigator.onLine) return;
   syncing = true;
   render();
   try {
     while (navigator.onLine) {
       model = await update();
-      const edit = model?.edits.find(item => !item.failure);
+      if (!active(model)) break;
+      const edit = model.edits.find(item => !item.failure);
       if (!edit) break;
       const workspace = model.workspace;
       const result = await api("/api/edits", {
@@ -117,14 +152,17 @@ async function sync() {
       }).catch(() => null);
       if (!result && !navigator.onLine) break;
       const correctWorkspace = result?.body.workspace === workspace;
+      if (correctWorkspace && result.body.reason === "retired") {
+        await finishClear(workspace);
+        break;
+      }
       const accepted = result?.status === 200 && correctWorkspace && result.body.order?.id === edit.id &&
         result.body.order.revision === edit.base + 1;
       let failure = "retry";
       if (result?.status === 401 || result?.body.error === "session") failure = "session";
       else if (result?.status === 409 && correctWorkspace && result.body.error === "conflict") failure = "conflict";
       else if (result && result.status >= 400 && result.status < 500) failure = "rejected";
-      await changeState(state => {
-        if (state?.workspace !== workspace) return state;
+      await changeActiveWorkspace(workspace, state => {
         const pending = state.edits.find(item => item.key === edit.key);
         if (!pending) return state;
         if (accepted || failure === "conflict") mergeOrder(state, result.body.order);
@@ -148,8 +186,13 @@ async function openWorkspace() {
   if (!navigator.onLine) return;
   if (!model) {
     const result = await api("/api/session", { method: "POST" });
-    if (result.status !== 200 || !/^[0-9a-f]{64}$/.test(result.body.workspace) || !Array.isArray(result.body.orders) || !result.body.orders.length) throw new Error("Could not open workspace");
-    await changeState(previous => previous ?? { workspace: result.body.workspace, orders: result.body.orders, edits: [] });
+    const { workspace, orders, reason } = result.body;
+    if (!/^[0-9a-f]{64}$/.test(workspace)) throw new Error("Could not open workspace");
+    if (result.status === 401 && reason === "retired") {
+      await changeState(previous => previous ?? { workspace, orders: [], edits: [], cleared: true });
+    } else if (result.status === 200 && Array.isArray(orders) && orders.length) {
+      await changeState(previous => previous ?? { workspace, orders, edits: [] });
+    } else throw new Error("Could not open workspace");
   }
 }
 
@@ -160,10 +203,13 @@ async function start() {
   try {
     if (navigator.locks) await navigator.locks.request("work-orders-session", openWorkspace);
     else await openWorkspace();
-    if (model && navigator.onLine) {
+    if (active(model) && navigator.onLine) {
+      const workspace = model.workspace;
       const result = await api("/api/orders").catch(() => null);
-      if (result?.status === 200 && result.body.workspace === model.workspace && Array.isArray(result.body.orders)) {
-        await changeState(state => { for (const order of result.body.orders) mergeOrder(state, order); return state; });
+      if (result?.status === 200 && result.body.workspace === workspace && Array.isArray(result.body.orders)) {
+        await changeActiveWorkspace(workspace, state => { for (const order of result.body.orders) mergeOrder(state, order); return state; });
+      } else if (result?.status === 401 && result.body.workspace === workspace && result.body.reason === "retired") {
+        await finishClear(workspace);
       } else if (result?.status === 401 || result?.status === 200) {
         problem = "The server workspace has changed. Your local copy is still available.";
       }
@@ -178,24 +224,30 @@ async function start() {
 }
 
 nodes.editor.addEventListener("input", () => {
-  const base = drafts.get(selected)?.base ?? model.orders.find(order => order.id === selected).revision;
-  drafts.set(selected, { base, status: nodes.status.value, note: nodes.note.value });
+  if (!active(model)) return;
+  const order = model.orders.find(item => item.id === selected);
+  const { value: status } = nodes.status;
+  const { value: note } = nodes.note;
+  if (status === order.status && note === order.note) drafts.delete(selected);
+  else drafts.set(selected, { base: drafts.get(selected)?.base ?? order.revision, status, note });
 });
 
 nodes.editor.addEventListener("submit", async event => {
   event.preventDefault();
-  if (saving || !model || model.edits.some(item => item.id === selected)) return;
+  if (saving || !active(model) || model.edits.some(item => item.id === selected)) return;
   const id = selected;
+  const workspace = model.workspace;
   const order = model.orders.find(item => item.id === id);
   const draft = { base: drafts.get(id)?.base ?? order.revision, status: nodes.status.value, note: nodes.note.value };
   if (draft.status === order.status && draft.note === order.note) return;
+  const key = crypto.randomUUID();
   saving = true;
   try {
-    await changeState(state => {
-      if (!state.edits.some(item => item.id === id)) state.edits.push({ id, key: crypto.randomUUID(), ...draft });
+    const next = await changeActiveWorkspace(workspace, state => {
+      if (!state.edits.some(item => item.id === id)) state.edits.push({ id, key, ...draft });
       return state;
     });
-    drafts.delete(id);
+    if (next?.edits.some(item => item.key === key)) drafts.delete(id);
   } catch {
     storageError();
   } finally {
@@ -206,9 +258,10 @@ nodes.editor.addEventListener("submit", async event => {
 });
 
 nodes.retry.addEventListener("click", async () => {
+  if (!active(model)) return;
   const id = selected;
   try {
-    await changeState(state => {
+    await changeActiveWorkspace(model.workspace, state => {
       const edit = state.edits.find(item => item.id === id && item.failure === "retry");
       if (edit) delete edit.failure;
       return state;
@@ -220,11 +273,12 @@ nodes.retry.addEventListener("click", async () => {
 });
 
 nodes.reapply.addEventListener("click", async () => {
+  if (!active(model)) return;
   const edit = model?.edits.find(item => item.id === selected && item.failure === "conflict");
   if (!edit) return;
   const reviewed = model.orders.find(order => order.id === edit.id);
   try {
-    await changeState(state => {
+    await changeActiveWorkspace(model.workspace, state => {
       const pending = state.edits.find(item => item.key === edit.key && item.failure === "conflict");
       const current = state.orders.find(order => order.id === edit.id);
       if (pending && current.revision === reviewed.revision) {
@@ -242,9 +296,10 @@ nodes.reapply.addEventListener("click", async () => {
 });
 
 nodes.discard.addEventListener("click", async () => {
+  if (!active(model)) return;
   const id = selected;
   try {
-    await changeState(state => {
+    await changeActiveWorkspace(model.workspace, state => {
       state.edits = state.edits.filter(item => item.id !== id || item.failure !== "conflict");
       return state;
     });
@@ -255,7 +310,15 @@ nodes.discard.addEventListener("click", async () => {
 });
 
 nodes.recovery.addEventListener("click", () => {
+  if (!model) return;
   const edits = model.edits.map(({ id, status, note }) => ({ id, status, note }));
+  if (!active(model)) {
+    for (const [id, { status, note }] of drafts) {
+      if (!edits.some(edit => edit.id === id && edit.status === status && edit.note === note)) {
+        edits.push({ id, status, note });
+      }
+    }
+  }
   const file = new Blob([JSON.stringify({ edits }, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(file);
   const link = document.createElement("a");
@@ -263,6 +326,66 @@ nodes.recovery.addEventListener("click", () => {
   link.download = "work-order-recovery.json";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+clearButton?.addEventListener("click", async () => {
+  if (clearing || !model || model.cleared || !navigator.onLine) return;
+  const workspace = model.workspace;
+  let revisions = model.clearRevisions;
+  if (!revisions) {
+    if (saving || model.edits.length || drafts.size) {
+      problem = "Save or undo your draft and sync queued edits before clearing the workspace.";
+      render();
+      nodes.availability.focus();
+      return;
+    }
+    if (!window.confirm("Clear this demo’s saved jobs and end this workspace? Queued edits stay on this browser. Open a new private browser session to start another demo.")) return;
+  }
+
+  clearing = true;
+  problem = "";
+  try {
+    if (!revisions) {
+      const observed = model.orders.map(order => order.revision);
+      const next = await changeActiveWorkspace(workspace, state => {
+        if (!state.edits.length && state.orders.every((order, index) => order.revision === observed[index])) {
+          state.clearRevisions = observed;
+        }
+        return state;
+      });
+      if (next?.cleared) return;
+      revisions = next?.workspace === workspace && next.clearRevisions;
+      if (!revisions) {
+        problem = "Jobs or queued edits changed. Review your workspace before clearing it.";
+        return;
+      }
+    }
+    render();
+    const result = await api("/api/retire", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Work-Orders-Workspace": workspace },
+      body: JSON.stringify(revisions),
+    }).catch(() => null);
+    if (result?.body.workspace === workspace && result.status === 200 && result.body.retired === true) {
+      await finishClear(workspace);
+    } else if (result?.body.workspace === workspace && result.status === 409 && result.body.error === "changed") {
+      await changeState(state => {
+        if (state?.workspace === workspace && state.clearRevisions?.every((revision, index) => revision === revisions[index])) {
+          delete state.clearRevisions;
+        }
+        return state;
+      });
+      await start();
+      problem = "A saved job changed. Review it before confirming the clear again.";
+    } else if (result?.body.error === "session") {
+      problem = "This workspace could not be verified. Your local edits are still available.";
+    }
+  } catch {
+    storageError();
+  } finally {
+    clearing = false;
+    render();
+    nodes.availability.focus();
+  }
 });
 
 if (changes) changes.onmessage = async () => {
