@@ -36,9 +36,9 @@ function render() {
     clearButton.disabled = clearing || !navigator.onLine;
     clearButton.textContent = model?.clearRevisions ? "Retry workspace clear" : "Clear saved workspace";
   }
-  nodes.recovery.hidden = !model || (active(model)
+  nodes.recovery.hidden = !model || (!model.recoveryEdits?.length && (active(model)
     ? !model.edits.some(item => item.failure === "session")
-    : !model.edits.length && !drafts.size);
+    : !model.edits.length && !drafts.size));
   nodes.availability.textContent = model?.cleared ? clearedMessage : problem || (!model
     ? (navigator.onLine ? "Opening the work orders…" : "Open this demo online once to make the sample available offline.")
     : model.clearRevisions ? (clearing ? "Clearing this workspace…" : unconfirmedClear)
@@ -240,14 +240,18 @@ nodes.editor.addEventListener("submit", async event => {
   const order = model.orders.find(item => item.id === id);
   const draft = { base: drafts.get(id)?.base ?? order.revision, status: nodes.status.value, note: nodes.note.value };
   if (draft.status === order.status && draft.note === order.note) return;
-  const key = crypto.randomUUID();
+  const edit = { id, key: crypto.randomUUID(), ...draft };
   saving = true;
   try {
-    const next = await changeActiveWorkspace(workspace, state => {
-      if (!state.edits.some(item => item.id === id)) state.edits.push({ id, key, ...draft });
+    const next = await changeState(state => {
+      if (state?.workspace !== workspace) return state;
+      if (!active(state)) (state.recoveryEdits ??= []).push(edit);
+      else if (!state.edits.some(item => item.id === id)) state.edits.push(edit);
       return state;
     });
-    if (next?.edits.some(item => item.key === key)) drafts.delete(id);
+    const savedForDownload = next?.recoveryEdits?.some(item => item.key === edit.key);
+    if (savedForDownload || next?.edits.some(item => item.key === edit.key)) drafts.delete(id);
+    if (savedForDownload) problem = "This edit is saved on this browser. Download it before leaving.";
   } catch {
     storageError();
   } finally {
@@ -311,7 +315,7 @@ nodes.discard.addEventListener("click", async () => {
 
 nodes.recovery.addEventListener("click", () => {
   if (!model) return;
-  const edits = model.edits.map(({ id, status, note }) => ({ id, status, note }));
+  const edits = [...model.edits, ...(model.recoveryEdits ?? [])].map(({ id, status, note }) => ({ id, status, note }));
   if (!active(model)) {
     for (const [id, { status, note }] of drafts) {
       if (!edits.some(edit => edit.id === id && edit.status === status && edit.note === note)) {

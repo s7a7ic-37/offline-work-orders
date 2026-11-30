@@ -28,3 +28,5 @@ The workspace is tied to this browser and uses fictional notes. Keep the browser
 If the workspace cookie is lost, download the unsynced statuses and notes as JSON. The file contains work order IDs and edits only.
 
 **Clear saved workspace** removes the synced jobs from the server and ends the demo for this browser. Sync any queued edits before confirming. If the server response is lost, retry the clear to check the same workspace. Open a new private browser session to start again.
+
+An edit submitted from another tab during clear stays on this browser for download. An already-open tab on an older app version can show its cached notes until refreshed. Keep any local draft you need before refreshing that tab.

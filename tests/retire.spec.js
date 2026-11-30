@@ -150,3 +150,60 @@ test("clear keeps another tab’s edits and can confirm a lost response after re
   await expect(terminal).toBeVisible();
   expect(attempts).toHaveLength(3);
 });
+
+test("a save racing with clear stays downloadable after reload and never enters the sync queue", async ({ page, context, baseURL }) => {
+  const stale = await context.newPage();
+  // Hold the stale tab's render while both tabs still use the same real IndexedDB record.
+  await stale.addInitScript(() => Object.defineProperty(window, "BroadcastChannel", { value: undefined }));
+  for (const tab of [page, stale]) {
+    await tab.goto("/");
+    await expect(tab.getByText("Ready offline on this browser.")).toBeVisible();
+  }
+  await stale.getByLabel("Visit note").fill(draft);
+  let attempts = 0;
+  stale.on("request", request => { if (request.url().endsWith("/api/edits")) attempts++; });
+  const clear = page.getByRole("button", { name: "Clear saved workspace", exact: true });
+  let started;
+  const requestStarted = new Promise(resolve => { started = resolve; });
+  let resume;
+  const release = new Promise(resolve => { resume = resolve; });
+  await page.exposeFunction("pauseRetireRequest", () => { started(); return release; });
+  await page.evaluate(() => {
+    const send = window.fetch.bind(window);
+    window.fetch = async (path, options) => {
+      if (path === "/api/retire") await window.pauseRetireRequest();
+      return send(path, options);
+    };
+  });
+
+  try {
+    page.once("dialog", dialog => dialog.accept());
+    await clear.click();
+    await requestStarted;
+    await stale.getByRole("button", { name: "Save change", exact: true }).click();
+    await expect(stale.getByRole("button", { name: "Download unsynced edits", exact: true })).toBeVisible();
+    await stale.reload();
+    await expect(stale.getByRole("button", { name: "Download unsynced edits", exact: true })).toBeVisible();
+
+    const { workspace } = await (await page.request.get("/api/orders")).json();
+    expect((await post(page.request, baseURL, "edits", workspace, { ...edit, id: "WO-107", key: randomUUID() })).status()).toBe(200);
+    resume();
+    await expect(page.getByText(/^A saved job changed/)).toBeVisible();
+    await stale.reload();
+    await expect(stale.getByRole("button", { name: "Clear saved workspace", exact: true })).toBeEnabled();
+    await expect(stale.getByRole("button", { name: "Download unsynced edits", exact: true })).toBeVisible();
+    expect((await (await stale.request.get("/api/orders")).json()).orders[0].revision).toBe(0);
+    expect(attempts).toBe(0);
+
+    page.once("dialog", dialog => dialog.accept());
+    await clear.click();
+    await expect(page.getByText(/^Server copy cleared/)).toBeVisible();
+    await stale.reload();
+    const download = stale.waitForEvent("download");
+    await stale.getByRole("button", { name: "Download unsynced edits", exact: true }).click();
+    expect(JSON.parse(await readFile(await (await download).path(), "utf8"))).toEqual({
+      edits: [{ id: edit.id, status: "Assigned", note: draft }],
+    });
+    expect(attempts).toBe(0);
+  } finally { resume(); }
+});
