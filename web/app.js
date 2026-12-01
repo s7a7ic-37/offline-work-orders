@@ -17,6 +17,7 @@ const messages = {
 };
 const clearedMessage = "Server copy cleared. To start another demo, open a new private browser session.";
 const unconfirmedClear = "The server did not confirm the clear. Retry to check the same workspace.";
+const pendingClear = "Save or undo your draft and sync queued edits before clearing the workspace.";
 const active = state => state && !state.cleared && !state.clearRevisions;
 let model;
 let selected = location.hash.slice(1);
@@ -38,7 +39,7 @@ function render() {
     clearButton.textContent = model?.clearRevisions ? "Retry workspace clear" : "Clear saved workspace";
   }
   nodes.recovery.hidden = !model || (!model.recoveryEdits?.length && (active(model)
-    ? !model.edits.some(item => item.failure === "session")
+    ? !model.edits.some(item => item.failure === "session" || item.failure === "rejected")
     : !model.edits.length && !drafts.size));
   nodes.availability.textContent = model?.cleared ? clearedMessage : problem || (!model
     ? (navigator.onLine ? "Opening the work orders…" : "Open this demo online once to make the sample available offline.")
@@ -87,7 +88,8 @@ function render() {
   nodes.retry.textContent = edit?.failure === "session" ? "Retry workspace check" : "Retry sync";
   nodes.retry.disabled = !navigator.onLine || starting || syncing || !active(model);
   nodes.reapply.hidden = edit?.failure !== "conflict";
-  nodes.discard.hidden = edit?.failure !== "conflict";
+  nodes.discard.hidden = edit?.failure !== "conflict" && edit?.failure !== "rejected";
+  nodes.discard.textContent = edit?.failure === "rejected" ? "Discard rejected edit" : "Discard conflicting edit";
   nodes.reapply.disabled = nodes.discard.disabled = !active(model);
 }
 
@@ -319,12 +321,18 @@ nodes.reapply.addEventListener("click", async () => {
 
 nodes.discard.addEventListener("click", async () => {
   if (!active(model)) return;
-  const id = selected;
+  const edit = model.edits.find(item => item.id === selected);
+  if (edit?.failure !== "conflict" && edit?.failure !== "rejected") return;
+  if (edit.failure === "rejected" && !window.confirm("Discard this rejected edit from this browser? Download unsynced edits first if you want to keep a copy.")) return;
   try {
     await changeActiveWorkspace(model.workspace, state => {
-      state.edits = state.edits.filter(item => item.id !== id || item.failure !== "conflict");
+      state.edits = state.edits.filter(item => item.key !== edit.key || item.failure !== edit.failure);
       return state;
     });
+    if (problem === pendingClear && !model?.edits.length && !drafts.size) {
+      problem = "";
+      render();
+    }
     nodes.status.focus();
   } catch {
     storageError();
@@ -356,7 +364,7 @@ clearButton?.addEventListener("click", async () => {
   let revisions = model.clearRevisions;
   if (!revisions) {
     if (saving || model.edits.length || drafts.size) {
-      problem = "Save or undo your draft and sync queued edits before clearing the workspace.";
+      problem = pendingClear;
       render();
       nodes.availability.focus();
       return;

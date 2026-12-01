@@ -45,6 +45,55 @@ test("opens online, queues offline, survives reload and syncs exactly one revisi
   expect(orders.orders.find(order => order.id === sampleEdit.id).revision).toBe(0);
 });
 
+test("a rejected edit can be exported and discarded before clearing the workspace", async ({ page, baseURL }) => {
+  test.skip(new URL(baseURL).hostname !== "127.0.0.1", "Seed the revision limit in local SQLite only.");
+  const attempted = "The synthetic follow-up visit was completed.";
+  const saved = "The last accepted synthetic visit note.";
+  await open(page);
+  const { workspace } = await (await page.request.get("/api/orders")).json();
+  for (let base = 0; base < 200; base++) {
+    const response = await editApi(page.request, baseURL, workspace, { ...sampleEdit, base, key: randomUUID(), note: saved });
+    expect(response.status()).toBe(200);
+  }
+  await page.reload();
+  await expect(page.getByText("Synced · revision 200", { exact: true })).toBeVisible();
+  const noteInput = page.getByLabel("Visit note");
+  await noteInput.fill(attempted);
+  const reply = page.waitForResponse(response => response.url().endsWith("/api/edits") && response.status() === 409);
+  await page.getByRole("button", { name: "Save change", exact: true }).click();
+  expect(await (await reply).json()).toMatchObject({ error: "limit" });
+  await page.reload();
+  await expect(page.getByText(/^Failed. The server could not accept this edit/)).toBeVisible();
+  await expect(noteInput).toHaveValue(attempted);
+
+  const clear = page.getByRole("button", { name: "Clear saved workspace", exact: true });
+  await clear.click();
+  await expect(page.getByText(/sync queued edits before clearing/)).toBeVisible();
+  const recovery = page.getByRole("button", { name: "Download unsynced edits", exact: true });
+  await expect(recovery).toBeVisible({ timeout: 2000 });
+  const download = page.waitForEvent("download");
+  await recovery.click();
+  expect(JSON.parse(await readFile(await (await download).path(), "utf8"))).toEqual({
+    edits: [{ id: sampleEdit.id, status: sampleEdit.status, note: attempted }],
+  });
+
+  const discard = page.getByRole("button", { name: "Discard rejected edit", exact: true });
+  page.once("dialog", dialog => dialog.dismiss());
+  await discard.click();
+  await expect(noteInput).toHaveValue(attempted);
+  await expect(recovery).toBeVisible();
+  page.once("dialog", dialog => dialog.accept());
+  await discard.click();
+  await expect(page.getByText("Synced · revision 200", { exact: true })).toBeVisible();
+  await expect(noteInput).toHaveValue(saved);
+  await expect(recovery).toBeHidden();
+  await expect(page.getByText(/sync queued edits before clearing/)).toBeHidden();
+  page.once("dialog", dialog => dialog.accept());
+  await clear.click();
+  await expect(page.getByText(/^Server copy cleared/)).toBeVisible();
+  expect((await page.request.get("/api/orders")).status()).toBe(401);
+});
+
 test("a lost response leaves a failed edit and retry uses the original receipt", async ({ page }) => {
   await open(page);
   await page.evaluate(() => {
