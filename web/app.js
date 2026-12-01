@@ -25,6 +25,7 @@ let starting = false;
 let syncing = false;
 let saving = false;
 let clearing = false;
+let workspaceUnverified = false;
 let problem = "";
 
 function render() {
@@ -82,8 +83,9 @@ function render() {
   nodes["sync-status"].textContent = edit?.failure
     ? `Failed. ${messages[edit.failure]}${edit.failure === "conflict" ? ` Server revision ${order.revision}: ${order.status}. ${serverNote}` : ""}`
     : edit ? "Pending sync. This change is saved on this browser." : `Synced · revision ${order.revision}`;
-  nodes.retry.hidden = edit?.failure !== "retry";
-  nodes.retry.disabled = !navigator.onLine || syncing || !active(model);
+  nodes.retry.hidden = edit?.failure !== "retry" && edit?.failure !== "session";
+  nodes.retry.textContent = edit?.failure === "session" ? "Retry workspace check" : "Retry sync";
+  nodes.retry.disabled = !navigator.onLine || starting || syncing || !active(model);
   nodes.reapply.hidden = edit?.failure !== "conflict";
   nodes.discard.hidden = edit?.failure !== "conflict";
   nodes.reapply.disabled = nodes.discard.disabled = !active(model);
@@ -136,7 +138,7 @@ function mergeOrder(state, incoming) {
 }
 
 async function sync() {
-  if (syncing || !active(model) || !navigator.onLine) return;
+  if (starting || syncing || workspaceUnverified || !active(model) || !navigator.onLine) return;
   syncing = true;
   render();
   try {
@@ -162,6 +164,7 @@ async function sync() {
       if (result?.status === 401 || result?.body.error === "session") failure = "session";
       else if (result?.status === 409 && correctWorkspace && result.body.error === "conflict") failure = "conflict";
       else if (result && result.status >= 400 && result.status < 500) failure = "rejected";
+      if (failure === "session") workspaceUnverified = true;
       await changeActiveWorkspace(workspace, state => {
         const pending = state.edits.find(item => item.key === edit.key);
         if (!pending) return state;
@@ -207,11 +210,21 @@ async function start() {
       const workspace = model.workspace;
       const result = await api("/api/orders").catch(() => null);
       if (result?.status === 200 && result.body.workspace === workspace && Array.isArray(result.body.orders)) {
-        await changeActiveWorkspace(workspace, state => { for (const order of result.body.orders) mergeOrder(state, order); return state; });
+        await changeActiveWorkspace(workspace, state => {
+          for (const order of result.body.orders) mergeOrder(state, order);
+          for (const edit of state.edits) if (edit.failure === "session") delete edit.failure;
+          return state;
+        });
+        workspaceUnverified = false;
       } else if (result?.status === 401 && result.body.workspace === workspace && result.body.reason === "retired") {
         await finishClear(workspace);
       } else if (result?.status === 401 || result?.status === 200) {
-        problem = "The server workspace has changed. Your local copy is still available.";
+        workspaceUnverified = true;
+        problem = "The server workspace could not be verified. Your local copy is still available.";
+        await changeActiveWorkspace(workspace, state => {
+          for (const edit of state.edits) if (!edit.failure || edit.failure === "retry") edit.failure = "session";
+          return state;
+        });
       }
     }
   } catch {
@@ -241,6 +254,7 @@ nodes.editor.addEventListener("submit", async event => {
   const draft = { base: drafts.get(id)?.base ?? order.revision, status: nodes.status.value, note: nodes.note.value };
   if (draft.status === order.status && draft.note === order.note) return;
   const edit = { id, key: crypto.randomUUID(), ...draft };
+  if (workspaceUnverified) edit.failure = "session";
   saving = true;
   try {
     const next = await changeState(state => {
@@ -264,6 +278,10 @@ nodes.editor.addEventListener("submit", async event => {
 nodes.retry.addEventListener("click", async () => {
   if (!active(model)) return;
   const id = selected;
+  if (model.edits.find(item => item.id === id)?.failure === "session") {
+    await start();
+    return;
+  }
   try {
     await changeActiveWorkspace(model.workspace, state => {
       const edit = state.edits.find(item => item.id === id && item.failure === "retry");

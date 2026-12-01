@@ -203,3 +203,46 @@ test("a lost workspace cookie leaves the pending edit recoverable without sessio
   });
   expect((await page.request.get("/api/orders")).status()).toBe(401);
 });
+
+test("a queued edit waits for its original workspace and then syncs once", async ({ page, context, playwright, baseURL }) => {
+  test.skip(Boolean(process.env.WORK_ORDERS_SITE), "Workspace recovery checks use disposable local sessions.");
+  await open(page);
+  const [originalCookie] = await context.cookies(`${baseURL}/api/orders`);
+  const other = await playwright.request.newContext({ baseURL });
+  try {
+    expect((await other.post("/api/session", { headers: { Origin: baseURL } })).status()).toBe(200);
+    const { cookies } = await other.storageState();
+    await context.setOffline(true);
+    await fillEdit(page);
+    await page.getByRole("button", { name: "Save change" }).click();
+    await expect(page.getByText(/^Pending sync/)).toBeVisible();
+    await context.addCookies(cookies);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByLabel("Visit note")).toHaveValue(note);
+    await expect(page.getByText(/^Pending sync/)).toBeVisible();
+
+    let editRequests = 0;
+    page.on("request", request => { if (request.url().endsWith("/api/edits")) editRequests++; });
+    await context.setOffline(false);
+    await expect(page.getByText(/^Failed. This browser’s workspace could not be verified/)).toBeVisible();
+    expect(editRequests).toBe(0);
+    const retry = page.getByRole("button", { name: "Retry workspace check", exact: true });
+    const checked = page.waitForResponse(response => response.url().endsWith("/api/orders"));
+    await retry.click();
+    await checked;
+    await expect(retry).toBeEnabled();
+    expect(editRequests).toBe(0);
+    expect((await (await other.get("/api/orders")).json()).orders[0]).toMatchObject({ note: "", revision: 0 });
+
+    await context.addCookies([originalCookie]);
+    await retry.click();
+    await expect(page.getByText("Synced · revision 1", { exact: true })).toBeVisible();
+    expect(editRequests).toBe(1);
+    await page.reload();
+    await expect(page.getByLabel("Visit note")).toHaveValue(note);
+    await expect(page.getByText("Synced · revision 1", { exact: true })).toBeVisible();
+    expect((await (await page.request.get("/api/orders")).json()).orders[0]).toMatchObject({ note, revision: 1 });
+    expect((await (await other.get("/api/orders")).json()).orders[0]).toMatchObject({ note: "", revision: 0 });
+    expect(editRequests).toBe(1);
+  } finally { await other.dispose(); }
+});
